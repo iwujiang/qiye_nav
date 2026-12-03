@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-打开终端显示的地址，默认 [http://127.0.0.1:3000](http://127.0.0.1:3000)。第一次访问会显示初始化页面，创建管理员用户名和密码，不提供固定默认密码。用户名为3至32位，密码至少10位。
+打开终端显示的地址，默认 [http://127.0.0.1:42761](http://127.0.0.1:42761)。第一次访问会显示初始化页面，创建管理员用户名和密码，不提供固定默认密码。用户名为3至32位，密码至少10位。
 
 也可复制 `.env.example` 为 `.env`，在首次启动前设置 `QIYE_ADMIN_USERNAME` / `QIYE_ADMIN_PASSWORD`，自动初始化管理员。管理员创建后修改环境变量不会覆盖账号。初始化完成后在“全站管理 → 用户管理 → 邀请码”邀请朋友。
 
@@ -22,7 +22,7 @@ npm run build
 npm start
 ```
 
-直接 `npm start` 不自动加载 `.env`，请在运行环境中设置变量，或用 `node --env-file=.env .output/server/index.mjs` 启动。
+开发和生产启动默认端口为 `42761`。生产环境可通过 `PORT` 或 `NITRO_PORT` 覆盖端口。直接 `npm start` 不自动加载 `.env`，请在运行环境中设置变量，或用 `node --env-file=.env scripts/start.mjs` 启动。
 
 数据库默认位于 `.data/qiye.sqlite`，可通过 `QIYE_DB_PATH` 修改。部署时挂载持久化目录，重部署不得清空。域名/服务器尚未选定，本项目没有执行远程部署。
 
@@ -88,9 +88,9 @@ npm run smoke
 
 ```text
 docker build -t qiye .
-docker run -p 3000:3000 -v qiye-data:/app/.data qiye
+docker run -d --name qiye-nav --restart unless-stopped -p 127.0.0.1:42761:42761 -v qiye-data:/app/.data qiye
 ```
 
-容器启动后先创建管理员。使用 HTTPS 反向代理发布，确保数据库卷持久化；完整备份也可在管理中心下载。
+容器启动后先创建管理员。将 HTTPS 反向代理目标设置为 `http://127.0.0.1:42761`，确保数据库卷持久化；完整备份也可在管理中心下载。
 
 需求与技术资料见 `docs/`。

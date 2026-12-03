@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "nuxt dev --host 127.0.0.1",
+    "dev": "nuxt dev --host 127.0.0.1 --port 42761",
     "build": "nuxt build",
-    "start": "node .output/server/index.mjs",
+    "start": "node scripts/start.mjs",
     "typecheck": "nuxt typecheck",
     "test": "tsx --test tests/*.test.ts",
     "postinstall": "nuxt prepare",
