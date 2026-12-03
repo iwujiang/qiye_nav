@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">栖页 · 经典折叶</title>
+  <defs>
+    <linearGradient id="leaf" x1="18" y1="104" x2="100" y2="23" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6AA445"/><stop offset="1" stop-color="#81B951"/>
+    </linearGradient>
+    <linearGradient id="shade" x1="26" y1="112" x2="111" y2="50" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#194C30"/><stop offset="1" stop-color="#47823D"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#leaf)" d="M16 112C17 86 11 60 35 41C54 26 76 30 112 12C109 41 112 68 93 88C74 108 45 105 16 112Z"/>
+  <path fill="url(#shade)" d="M16 112L51 76C68 69 85 67 95 55C104 43 108 27 112 12C109 41 112 68 93 88C74 108 45 105 16 112Z"/>
+  <path fill="#9AC967" d="M51 76C63 56 89 35 112 12C108 31 105 45 95 55C85 66 67 68 51 76Z"/>
+</svg>
