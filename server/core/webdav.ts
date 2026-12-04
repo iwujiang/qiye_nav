@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { AppError, fail, type Store } from './store.ts'
 
 interface WebdavConfig { url:string; directory:string; username:string; password:string; autoEnabled:boolean; backupDays:number; firstBackupAt:number }
-export const backupTables=['users','categories','links','tags','invites','notices','preferences','settings'] as const
-export function createBackup(store:Store){return {format:'qiye-backup-v1',createdAt:Date.now(),tables:Object.fromEntries(backupTables.map(table=>[table,store.all('SELECT * FROM '+table)]))}}
+import {createBackup} from './backup.ts'
+export {backupTables,createBackup} from './backup.ts'
 function config(store:Store):WebdavConfig{const saved=JSON.parse(store.one('SELECT data FROM webdav_config WHERE id=1')?.data||'{}');const legacyAnchor=saved.intervalAnchor?Math.floor((saved.intervalAnchor+7*3600000)/86400000)*86400000+17*3600000:0;const legacyDays=saved.autoMode==='interval'?Math.max(1,Math.ceil((saved.intervalValue||24)/(saved.intervalUnit==='days'?1:24))):1;return {url:saved.url||'',directory:typeof saved.directory==='string'?saved.directory.trim().split('/').filter(Boolean).join('/')||'qiye-backups':'qiye-backups',username:saved.username||'',password:saved.password||'',autoEnabled:saved.autoEnabled===true,backupDays:saved.backupDays??legacyDays,firstBackupAt:saved.firstBackupAt||legacyAnchor}}
 export function webdavSettings(store:Store){const {password,...rest}=config(store);return {...rest,hasPassword:!!password,lastAutoBackup:store.one('SELECT day,started_at AS startedAt,status,filename,error FROM webdav_runs ORDER BY started_at DESC,rowid DESC LIMIT 1')||null}}
 export function saveWebdav(store:Store,input:Record<string,unknown>){
@@ -37,9 +37,11 @@ async function request(settings:WebdavConfig,url:string,method:string,body?:stri
 function configured(store:Store){const settings=config(store);if(!settings.url||!settings.password)fail(400,'请先保存 WebDAV 配置');return settings}
 export async function testWebdav(store:Store){const settings=configured(store);await request(settings,settings.url,'PROPFIND','<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>');return {ok:true}}
 export async function ensureWebdavDirectory(store:Store){const settings=configured(store);let target=settings.url;for(const part of settings.directory.split('/').filter(Boolean)){target=new URL(encodeURIComponent(part)+'/',target).href;await request(settings,target,'MKCOL')}return target}
-export async function backupWebdav(store:Store){const settings=configured(store),target=await ensureWebdavDirectory(store),filename='qiye-backup-'+new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,8)+'.json';await request(settings,new URL(filename,target).href,'PUT',JSON.stringify(createBackup(store)));return {ok:true,filename}}
+export async function backupWebdav(store:Store){if(store.maintenance)fail(503,'系统正在恢复数据，请稍候');const snapshot=JSON.stringify(createBackup(store)),settings=configured(store),target=await ensureWebdavDirectory(store),filename='qiye-backup-'+new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,8)+'.json';await request(settings,new URL(filename,target).href,'PUT',snapshot);return {ok:true,filename}}
 
 export async function runScheduledWebdav(store:Store,now=Date.now(),upload=backupWebdav){
+ if(store.maintenance)return
+ const revision=store.revision
  const settings=config(store)
  if(!settings.autoEnabled||!settings.url||!settings.password)return
  // 每个周期固定在北京时间01:00；停机后仅补最近一个周期。
@@ -54,6 +56,6 @@ export async function runScheduledWebdav(store:Store,now=Date.now(),upload=backu
  ON CONFLICT(day) DO UPDATE SET started_at=excluded.started_at,status='running',attempts=webdav_runs.attempts+1,error=''
  WHERE webdav_runs.status!='completed' AND webdav_runs.attempts<3 AND webdav_runs.started_at<=?`,day,now,now-5*60000)
  if(!claimed.changes)return
- try{const result=await upload(store);store.run("UPDATE webdav_runs SET status='completed',filename=?,error='' WHERE day=?",result.filename,day)}
- catch(error){store.run("UPDATE webdav_runs SET status='failed',error=? WHERE day=?",error instanceof AppError?error.message:'自动备份失败，请检查 WebDAV 配置和网络',day)}
+ try{const result=await upload(store);if(store.maintenance||store.revision!==revision)return;store.run("UPDATE webdav_runs SET status='completed',filename=?,error='' WHERE day=?",result.filename,day)}
+ catch(error){if(store.maintenance||store.revision!==revision)return;store.run("UPDATE webdav_runs SET status='failed',error=? WHERE day=?",error instanceof AppError?error.message:'自动备份失败，请检查 WebDAV 配置和网络',day)}
 }

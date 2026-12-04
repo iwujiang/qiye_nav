@@ -11,7 +11,7 @@ const personalMenus:MenuItem[]=[['links','网站管理',Collection],['tags','标
 const adminMenus:MenuItem[]=[['overview','全站总览',DataAnalysis],['links','网站管理',Collection],['review','投稿审核',DocumentChecked],['users','用户管理',User],['site','系统设置',Setting],['backup','备份恢复',FolderOpened],['trash','回收站',Delete]]
 watch([admin,view],()=>{const allowed=(admin.value?adminMenus:personalMenus).map(m=>m[0]);if(!allowed.includes(view.value)&&!['notifications','account'].includes(view.value))navigateTo('/manage')},{immediate:true})
 const title=computed(()=>view.value==='account'?'账号管理':view.value==='notifications'?'通知':(admin.value?adminMenus:personalMenus).find(m=>m[0]===view.value)?.[1]||'管理中心')
-const {data,error,refresh}=await useFetch<Snapshot>('/api/snapshot',{query:computed(()=>({scope:admin.value?'admin':'personal'}))})
+const {data,error,refresh}=await useFetch<Snapshot>('/api/snapshot',{query:computed(()=>({scope:admin.value?'admin':'personal',summary:['links','review','trash'].includes(view.value)}))})
 const mobile=ref(false)
 function href(scope:string,v:string){return '/manage?scope='+scope+'&view='+v}
 async function changed(){await refresh();await q.bootstrap()}

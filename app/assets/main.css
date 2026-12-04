@@ -30,3 +30,8 @@ body[data-theme=tech],.appearance-preview[data-theme=tech]{--surface:#192923;--c
 .user-actions .user-button,.user-actions .user-button:hover,.user-actions .user-button:focus,.user-actions .user-button:focus-visible,.user-actions .user-button:active{border:0;outline:none;box-shadow:none}
 
 .backup-interval{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.backup-interval>.el-select{width:90px}
+
+body[data-theme=clean] .home-content .section-heading h2,body[data-theme=clean] .home-content .card-title strong{color:#000}
+body[data-theme=clean] .home-scroll{background:#fafbf9}
+
+.restore-status-page{min-height:100vh;display:grid;place-items:center;padding:24px}.restore-status-page>.panel{width:min(100%,600px)}.restore-status-page h2{margin-top:24px}

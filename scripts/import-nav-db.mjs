@@ -37,7 +37,7 @@ try {
         let cat = candidates[0]
         if (!cat) {
           cat = { id: randomUUID(), name: node.title, parent_id: parent, owner_id: isPrivate ? owner : null, priority }
-          db.prepare('INSERT INTO categories VALUES(?,?,?,?,?)').run(cat.id,cat.name,parent,cat.owner_id,priority)
+          db.prepare('INSERT INTO categories(id,name,parent_id,owner_id,priority) VALUES(?,?,?,?,?)').run(cat.id,cat.name,parent,cat.owner_id,priority)
           cats.push(cat)
         }
         if (usedCats.has(cat.id)) throw Error('源分类路径重复')

@@ -1,34 +1,47 @@
-import {backupTables,createBackup,webdavSettings,saveWebdav,testWebdav,backupWebdav} from '../core/webdav.ts'
+import {createBackup,webdavSettings,saveWebdav,testWebdav,backupWebdav} from '../core/webdav.ts'
 import { iconJob } from '../core/icon-jobs.ts'
-import { randomUUID } from 'node:crypto'
-import { defineEventHandler, readBody, getCookie, setCookie, deleteCookie, getRequestURL, getHeader, getRequestIP, setHeader, createError } from 'h3'
-import { getStore, AppError, fail, compareLinks } from '../core/store.ts'
+import { defineEventHandler, getQuery, getCookie, setCookie, deleteCookie, getRequestURL, getHeader, getRequestIP, setHeader, createError } from 'h3'
+import { getStore, AppError, fail } from '../core/store.ts'
 import { metadata } from '../core/metadata.ts'
 import { importBookmarks, exportBookmarks } from '../core/bookmarks.ts'
 const attempts=new Map<string,{count:number;until:number}>()
-const tables=backupTables
+import {BACKUP_MAX_BYTES,REQUEST_MAX_BYTES} from '../../shared/limits.ts'
+import { readLimitedBody } from '../core/request-body.ts'
+import { validateBackup } from '../core/backup.ts'
+import { previewRestore, startRestore, restoreStatus, restoreImmediately } from '../core/restore-tasks.ts'
+import { listLinks, reorderPins, moveLink } from '../core/link-queries.ts'
 export default defineEventHandler(async event=>{
  try {
  const store=getStore(),path=getRequestURL(event).pathname.replace(/^\/api\//,''),method=event.method
- if(method!=='GET'){const origin=getHeader(event,'origin');if(origin&&origin!==getRequestURL(event).origin)fail(403,'请求来源无效');const length=Number(getHeader(event,'content-length')||0);if(length>10*1024*1024)fail(413,'请求过大')}
- store.cleanup();const token=getCookie(event,'qiye_session'),actor=store.resolveSession(token)
+ if(method!=='GET'){const origin=getHeader(event,'origin');if(origin&&origin!==getRequestURL(event).origin)fail(403,'请求来源无效');const length=Number(getHeader(event,'content-length')||0);if(length>65*1024*1024)fail(413,'请求过大')}
+ if(path==='restore/status'&&method==='GET')return {task:restoreStatus(store,getCookie(event,'qiye_restore'))}
+ if(store.maintenance)fail(503,'系统正在恢复数据，请稍候')
+ store.maybeCleanup();const token=getCookie(event,'qiye_session'),actor=store.resolveSession(token)
  const cookie=(value:string)=>setCookie(event,'qiye_session',value,{httpOnly:true,sameSite:'lax',secure:getRequestURL(event).protocol==='https:',path:'/',maxAge:30*86400})
  if(path==='bootstrap'&&method==='GET')return {unreadCount:actor?store.all('SELECT data FROM notices WHERE user_id=?',actor.id).filter(x=>!JSON.parse(x.data).read).length:0,user:actor,setupRequired:!store.users().length,settings:store.settings(),preferences:store.preferences(actor?.id)}
  if(path==='auth/logout'&&method==='POST'){if(token)store.logout(token);deleteCookie(event,'qiye_session',{path:'/'});return {ok:true}}
  if(['auth/login','auth/register','setup'].includes(path)&&method==='POST'){
  const key=(getRequestIP(event)||'local')+':'+path,previous=attempts.get(key);if(previous&&previous.until>Date.now()&&previous.count>=12)fail(429,'尝试过于频繁，请稍后再试');attempts.set(key,{count:previous&&previous.until>Date.now()?previous.count+1:1,until:previous&&previous.until>Date.now()?previous.until:Date.now()+15*60000});if(attempts.size>5000)for(const [k,v]of attempts)if(v.until<Date.now())attempts.delete(k)
- const body=await readBody(event)||{};let user;if(path==='setup')user=store.setup(body.username,body.password);else if(path==='auth/register')user=store.register(body);else user=store.login(String(body.username||''),String(body.password||''));attempts.delete(key);if(token)store.logout(token);cookie(store.session(user));return {user}
+ const body=await readLimitedBody(event)||{};let user;if(path==='setup')user=store.setup(body.username,body.password);else if(path==='auth/register')user=store.register(body);else user=store.login(String(body.username||''),String(body.password||''));attempts.delete(key);if(token)store.logout(token);cookie(store.session(user));return {user}
  }
- if(path==='snapshot'&&method==='GET'){const admin=getRequestURL(event).searchParams.get('scope')==='admin';if(actor?.mustChangePassword)fail(403,'请先修改临时密码');return store.snapshot(actor,admin)}
+ if(path==='snapshot'&&method==='GET'){const admin=getRequestURL(event).searchParams.get('scope')==='admin';if(actor?.mustChangePassword)fail(403,'请先修改临时密码');return store.snapshot(actor,admin,getRequestURL(event).searchParams.get('summary')==='true')}
  if(!actor)fail(401,'请先登录');if(actor.mustChangePassword&&path!=='auth/password')fail(403,'请先修改临时密码')
- const body=method==='GET'?{}:await readBody(event)||{}
+ const body=method==='GET'?{}:await readLimitedBody(event,path==='admin/restore/preview'?BACKUP_MAX_BYTES:REQUEST_MAX_BYTES)||{}
+ if(store.maintenance)fail(503,'系统正在恢复数据，请稍候')
  if(path==='auth/profile'&&method==='POST')return store.saveProfile(actor,body)
  if(path==='auth/password'&&method==='POST'){store.password(actor,body);deleteCookie(event,'qiye_session',{path:'/'});return {ok:true}}
  if(path==='metadata'&&method==='POST')return await metadata(body.url)
  if(path==='categories'&&method==='POST')return store.saveCategory(actor,body)
- if(path==='categories/delete'&&method==='POST'){store.deleteCategory(actor,body.id);return {ok:true}}
+ if(path==='categories/delete-preview'&&method==='POST')return store.categoryDeletePreview(actor,body.id)
+ if(path==='categories/delete'&&method==='POST')return store.deleteCategory(actor,body.id)
+ if(path==='categories/trash-preview'&&method==='POST')return store.categoryTrashPreview(actor,body.id,body.action)
+ if(path==='categories/trash-action'&&method==='POST')return store.categoryTrashAction(actor,body.id,body.action)
+ if(path==='links/list'&&method==='GET')return listLinks(store,actor,getQuery(event))
+ if(path==='links/pins/reorder'&&method==='POST')return reorderPins(store,actor,body.ids)
+ if(path==='links/reorder/move'&&method==='POST')return moveLink(store,actor,body.id,body.targetId,body.scope==='admin')
  if(path==='links'&&method==='POST')return store.saveLink(actor,body)
  if(path==='links/action'&&method==='POST'){store.linkAction(actor,body);return {ok:true}}
+ if(path==='links/trash/clear'&&method==='POST'){if(body.scope!=='personal'&&body.scope!=='admin')fail(400,'无效的清理范围');return store.clearTrash(actor,body.scope==='admin')}
  if(path==='links/icon-job'&&['GET','POST'].includes(method))return iconJob(store,actor,false,method==='POST')
  if(path==='links/reset'&&method==='POST')return store.resetPriority(actor,body.categoryId,!!body.personal)
  if(path==='links/batch'&&method==='POST')return store.transaction(()=>{const ids=[...new Set<string>(body.ids||[])];if(!ids.length||ids.length>500)fail(400,'请选择1至500条链接');for(const id of ids){const x=store.links().find(x=>x.id===id);if(!x||x.deletedAt)fail(404,'链接不存在');if(body.action==='delete')store.linkAction(actor,{id,action:'delete'});else if(['move','tags','public','private'].includes(body.action)){store.saveLink(actor,{...x,...(body.action==='move'?{categoryId:body.categoryId,public:store.categories().find(c=>c.id===body.categoryId)?.ownerId?false:x.public}:body.action==='tags'?{tags:body.tags}:{public:body.action==='public'}),confirmDuplicate:true})}else fail(400,'无效批量操作')}return {count:ids.length}})
@@ -52,9 +65,15 @@ export default defineEventHandler(async event=>{
  if(path==='admin/webdav/test'&&method==='POST')return await testWebdav(store)
  if(path==='admin/webdav/backup'&&method==='POST')return await backupWebdav(store)
  if(path==='admin/backup'&&method==='GET'){setHeader(event,'Content-Disposition','attachment; filename="qiye-backup.json"');return createBackup(store)}
+ if(path==='admin/restore/preview'&&method==='POST'){
+  const result=await previewRestore(store,actor,body)
+  setCookie(event,'qiye_restore',result.token,{httpOnly:true,sameSite:'strict',secure:getRequestURL(event).protocol==='https:',path:'/',maxAge:86400})
+  return {id:result.id,counts:result.counts}
+ }
+ if(path==='admin/restore/start'&&method==='POST')return startRestore(store,actor,body.id,getCookie(event,'qiye_restore'))
  if(path==='admin/restore'&&method==='POST'){
- const backup=body.backup;if(backup?.format!=='qiye-backup-v1'||!tables.every(t=>Array.isArray(backup.tables?.[t])))fail(400,'备份格式无效');for(const t of tables)if(backup.tables[t].length>100000)fail(400,'备份记录数超限');if(!body.confirm)return {counts:Object.fromEntries(tables.map(t=>[t,backup.tables[t].length]))};
- store.transaction(()=>{store.db.exec('PRAGMA defer_foreign_keys=ON');store.run('DELETE FROM sessions');for(const t of [...tables].reverse())store.run('DELETE FROM '+t);for(const t of tables){const columns=store.all('PRAGMA table_info('+t+')').map(x=>String(x.name));for(const row of backup.tables[t])store.run('INSERT INTO '+t+'('+columns.join(',')+') VALUES('+columns.map(()=>'?').join(',')+')',...columns.map(k=>row[k]??(t==='users'&&k==='nickname'?'':null)))}if(!store.users().some(u=>u.role==='admin'&&!u.disabled))fail(400,'备份缺少有效管理员');const cats=store.categories();for(const c of cats)store.depth(c.id,cats);const settings=store.settings();if(!settings.name||!Number.isInteger(settings.maxDepth)||settings.maxDepth<1)fail(400,'备份配置无效');for(const x of store.links())if(!x.name||!Array.isArray(x.tags)||!Number.isFinite(x.priority))fail(400,'备份链接无效');if(store.all('PRAGMA foreign_key_check').length)fail(400,'备份关联不完整')});deleteCookie(event,'qiye_session',{path:'/'});return {ok:true}
+  if(body.confirm!==true){const backup=await validateBackup(body.backup);return {counts:Object.fromEntries(Object.entries(backup.tables).map(([t,rows])=>[t,rows.length]))}}
+  const result=await restoreImmediately(store,actor,body.backup);deleteCookie(event,'qiye_session',{path:'/'});return result
  }
  fail(404,'接口不存在')
  }catch(e){if(e instanceof AppError)throw createError({statusCode:e.statusCode,statusMessage:'Request failed',message:e.message,data:e.data});console.error('[qiye]',e);throw createError({statusCode:500,statusMessage:'Server error',message:'操作失败，请重试'})}
